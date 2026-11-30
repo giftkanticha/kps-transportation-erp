@@ -208,9 +208,11 @@ function LegModal({
     setAutoPrice(v)
   }
   useEffect(() => {
-    if (!lastPrice) return
     if (f.price !== '' && f.price !== autoPrice) return
-    applyLastPrice(lastPrice)
+    if (lastPrice) applyLastPrice(lastPrice)
+    // เปลี่ยนเส้นทางไปที่ไม่มีประวัติราคา → ล้างราคาที่ระบบเติมจากเส้นทางก่อนหน้า
+    // (กันราคาของเส้นทางเดิมค้างมาใช้กับเส้นทางใหม่โดยไม่รู้ตัว)
+    else if (autoPrice != null) { setF(s => ({ ...s, price: '' })); setAutoPrice(null) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastPrice])
   const priceIsAuto = lastPrice != null && autoPrice != null && f.price === autoPrice
