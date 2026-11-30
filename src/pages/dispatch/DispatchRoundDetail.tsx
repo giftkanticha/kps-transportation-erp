@@ -138,6 +138,7 @@ function convertWeightForMode(weight: string, from: LegFormState['priceMode'], t
 }
 
 interface LastPrice { priceMode: LegFormState['priceMode']; price: number; date: string }
+interface LastCargo { cargoType: string; cargo: string; date: string }
 
 function LegModal({
   initial,
@@ -213,6 +214,48 @@ function LegModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastPrice])
   const priceIsAuto = lastPrice != null && autoPrice != null && f.price === autoPrice
+
+  // สินค้าล่าสุดที่เคยส่งไปปลายทางเดียวกัน — เลือกขาที่ "วันลงสินค้า" ล่าสุด
+  // (ถ้าไม่มีวันลงใช้วันขึ้น/วันเปิดรอบแทน) ไม่นับขาเปล่า (return) และขาที่ไม่มีข้อมูลสินค้า
+  const lastCargo = useMemo<LastCargo | null>(() => {
+    if (isReturn) return null
+    const d = normKey(f.destination)
+    if (!d) return null
+    let best: (LastCargo & { order: number }) | null = null
+    for (const disp of allDispatches) {
+      const dispDate = (disp.depart || disp.date || '').slice(0, 10)
+      for (const l of disp.legs ?? []) {
+        if (l.id && l.id === editingLegId) continue
+        if (l.legType === 'return') continue
+        const cargoType = (l.cargoType ?? '').trim(), cargo = (l.cargo ?? '').trim()
+        if (!cargoType && !cargo) continue
+        if (normKey(l.destination) !== d) continue
+        const date = (l.unloadDate || l.loadDate || dispDate || '').slice(0, 10)
+        const order = l.sortOrder ?? 0
+        if (!best || date > best.date || (date === best.date && order > best.order)) {
+          best = { cargoType, cargo, date, order }
+        }
+      }
+    }
+    return best ? { cargoType: best.cargoType, cargo: best.cargo, date: best.date } : null
+  }, [isReturn, allDispatches, editingLegId, f.destination])
+
+  // เติมสินค้าล่าสุดให้อัตโนมัติเมื่อช่องสินค้ายังว่างทั้งคู่ (หรือยังเป็นค่าที่ระบบเติมให้เอง) —
+  // ไม่ทับสินค้าที่ผู้ใช้เลือก/พิมพ์เอง และแก้ไขได้ตามปกติ; เปลี่ยนปลายทางที่ไม่มีประวัติจะล้างค่าที่ระบบเติมไว้
+  const [autoCargo, setAutoCargo] = useState<{ cargoType: string; cargo: string } | null>(null)
+  const applyLastCargo = (lc: LastCargo) => {
+    setF(s => ({ ...s, cargoType: lc.cargoType, cargo: lc.cargo }))
+    setAutoCargo({ cargoType: lc.cargoType, cargo: lc.cargo })
+  }
+  useEffect(() => {
+    const untouched = (f.cargoType === '' && f.cargo === '') ||
+      (autoCargo != null && f.cargoType === autoCargo.cargoType && f.cargo === autoCargo.cargo)
+    if (!untouched) return
+    if (lastCargo) applyLastCargo(lastCargo)
+    else if (autoCargo) { setF(s => ({ ...s, cargoType: '', cargo: '' })); setAutoCargo(null) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastCargo])
+  const cargoIsAuto = lastCargo != null && autoCargo != null && f.cargoType === autoCargo.cargoType && f.cargo === autoCargo.cargo
 
   const applySuggestedPrice = () => {
     if (!suggestedRoute?.standardPriceMode || suggestedRoute.standardPrice == null) return
@@ -341,7 +384,24 @@ function LegModal({
             </Field>
             <Field label="วันที่ลงสินค้า (ปลายทาง)">
               <input type="date" value={f.unloadDate} onChange={e => set('unloadDate', e.target.value)} />
-              <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>ถ้ายังไม่ส่ง เว้นไว้ก่อน แล้วเติมตอนปิดงานได้</div>
+              <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
+                ถ้ายังไม่ส่ง เว้นไว้ก่อน แล้วเติมตอนปิดงานได้
+                {' '}
+                {/* ค่าเริ่มต้นยังเป็นวันถัดไปจากวันขึ้นสินค้า — กดปุ่มนี้เมื่อลงสินค้าภายในวันเดียวกัน */}
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  disabled={!f.loadDate || f.unloadDate === f.loadDate}
+                  onClick={() => set('unloadDate', f.loadDate)}
+                  title="ตั้งวันที่ลงสินค้าเป็นวันเดียวกับวันที่ขึ้นสินค้า"
+                >ลงสินค้าภายในวัน</button>
+                {f.loadDate && f.unloadDate === f.loadDate && (
+                  <>
+                    {' '}
+                    <a style={{ cursor: 'pointer', color: 'var(--primary)' }} onClick={() => set('unloadDate', addDays(f.loadDate, 1))}>กลับเป็นวันถัดไป</a>
+                  </>
+                )}
+              </div>
             </Field>
           </div>
           {!isReturn && (
@@ -354,6 +414,16 @@ function LegModal({
                   <input value={f.cargo} onChange={e => set('cargo', e.target.value)} placeholder="Optional" />
                 </Field>
               </div>
+              {lastCargo && (
+                <div className="muted" style={{ fontSize: 11, marginTop: -6 }}>
+                  {cargoIsAuto ? '↺ ดึงสินค้าล่าสุดของปลายทางนี้' : 'สินค้าล่าสุดของปลายทางนี้'}:{' '}
+                  <strong>{[lastCargo.cargoType, lastCargo.cargo].filter(Boolean).join(' — ')}</strong>
+                  {lastCargo.date && <> ({lastCargo.date})</>}
+                  {cargoIsAuto
+                    ? ' — แก้ไขได้'
+                    : <> <a style={{ cursor: 'pointer', color: 'var(--primary)' }} onClick={() => applyLastCargo(lastCargo)}>ใช้ค่านี้</a></>}
+                </div>
+              )}
 
               {suggestedRoute && (
                 <div
