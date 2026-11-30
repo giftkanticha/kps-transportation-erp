@@ -188,6 +188,8 @@ function LegModal({
       for (const l of disp.legs ?? []) {
         if (l.id && l.id === editingLegId) continue
         if (l.legType === 'return' || !(Number(l.price) > 0)) continue
+        // ขาที่ผ่านการ "ย้ายปลายทาง" (ตีกลับ/ส่งต่อ) และขาไม่วางบิล ไม่ใช่ราคาปกติของเส้นทาง — ไม่นำมาอ้างอิง
+        if (l.noBill || (l.notes ?? '').includes('ตีกลับ')) continue
         if (normKey(l.origin) !== o || normKey(l.destination) !== d) continue
         const date = (l.loadDate || dispDate || '').slice(0, 10)
         const order = l.sortOrder ?? 0
