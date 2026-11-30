@@ -137,7 +137,7 @@ function convertWeightForMode(weight: string, from: LegFormState['priceMode'], t
   return weight
 }
 
-interface LastPrice { priceMode: LegFormState['priceMode']; price: number; date: string }
+interface LastPrice { priceMode: LegFormState['priceMode']; price: number; date: string; code?: string }
 interface LastCargo { cargoType: string; cargo: string; date: string }
 
 function LegModal({
@@ -194,11 +194,11 @@ function LegModal({
         const date = (l.loadDate || dispDate || '').slice(0, 10)
         const order = l.sortOrder ?? 0
         if (!best || date > best.date || (date === best.date && order > best.order)) {
-          best = { priceMode: (l.priceMode || 'per_ton') as LegFormState['priceMode'], price: Number(l.price), date, order }
+          best = { priceMode: (l.priceMode || 'per_ton') as LegFormState['priceMode'], price: Number(l.price), date, order, code: disp.code }
         }
       }
     }
-    return best ? { priceMode: best.priceMode, price: best.price, date: best.date } : null
+    return best ? { priceMode: best.priceMode, price: best.price, date: best.date, code: best.code } : null
   }, [isReturn, allDispatches, editingLegId, f.origin, f.destination])
 
   // เติมราคาล่าสุดให้อัตโนมัติเมื่อช่องราคายังว่าง (หรือยังเป็นค่าที่ระบบเติมให้เอง) —
@@ -496,7 +496,7 @@ function LegModal({
                   {lastPrice && (
                     <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
                       {priceIsAuto ? '↺ ดึงราคาล่าสุด' : 'ราคาล่าสุด'}: <strong>{db.fmt2(lastPrice.price)} {priceModeShortLabel(lastPrice.priceMode)}</strong>
-                      {lastPrice.date && <> ({lastPrice.date})</>}
+                      {lastPrice.date && <> ({lastPrice.date}{lastPrice.code ? ` · รอบ ${lastPrice.code}` : ''})</>}
                       {priceIsAuto
                         ? ' — แก้ไขได้'
                         : (
