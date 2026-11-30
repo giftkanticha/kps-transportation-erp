@@ -201,7 +201,15 @@ function LegModal({
     return best ? { priceMode: best.priceMode, price: best.price, date: best.date, code: best.code } : null
   }, [isReturn, allDispatches, editingLegId, f.origin, f.destination])
 
-  // เติมราคาล่าสุดให้อัตโนมัติเมื่อช่องราคายังว่าง (หรือยังเป็นค่าที่ระบบเติมให้เอง) —
+  // ราคาที่ใช้เติมให้อัตโนมัติ: ค่าบรรทุกมาตรฐานของเส้นทาง (ถ้าตั้งไว้) มาก่อน
+  // ถ้าเส้นทางไม่มีราคามาตรฐาน จึงใช้ราคาล่าสุดที่เคยบันทึกไว้
+  const standardSource = useMemo<LastPrice | null>(() => {
+    if (!suggestedRoute?.standardPriceMode || suggestedRoute.standardPrice == null) return null
+    return { priceMode: suggestedRoute.standardPriceMode as LegFormState['priceMode'], price: Number(suggestedRoute.standardPrice), date: '' }
+  }, [suggestedRoute])
+  const autoSource = standardSource ?? lastPrice
+
+  // เติมให้อัตโนมัติเมื่อช่องราคายังว่าง (หรือยังเป็นค่าที่ระบบเติมให้เอง) —
   // ถ้าผู้ใช้พิมพ์ราคาเองแล้วจะไม่ทับ และแก้ไขราคาที่เติมให้ได้ตามปกติ
   const [autoPrice, setAutoPrice] = useState<string | null>(null)
   const applyLastPrice = (lp: LastPrice) => {
@@ -211,13 +219,16 @@ function LegModal({
   }
   useEffect(() => {
     if (f.price !== '' && f.price !== autoPrice) return
-    if (lastPrice) applyLastPrice(lastPrice)
-    // เปลี่ยนเส้นทางไปที่ไม่มีประวัติราคา → ล้างราคาที่ระบบเติมจากเส้นทางก่อนหน้า
+    if (autoSource) applyLastPrice(autoSource)
+    // เปลี่ยนเส้นทางไปที่ไม่มีทั้งราคามาตรฐานและประวัติราคา → ล้างราคาที่ระบบเติมจากเส้นทางก่อนหน้า
     // (กันราคาของเส้นทางเดิมค้างมาใช้กับเส้นทางใหม่โดยไม่รู้ตัว)
     else if (autoPrice != null) { setF(s => ({ ...s, price: '' })); setAutoPrice(null) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastPrice])
-  const priceIsAuto = lastPrice != null && autoPrice != null && f.price === autoPrice
+  }, [autoSource?.price, autoSource?.priceMode, standardSource != null])
+  const priceIsAuto = autoSource != null && autoPrice != null && f.price === autoPrice
+  // ราคาที่ช่องตอนนี้ถูกเติมมาจากราคามาตรฐานของเส้นทาง / จากราคาล่าสุด
+  const autoFromStandard = priceIsAuto && standardSource != null
+  const autoFromLast = priceIsAuto && standardSource == null
 
   // สินค้าล่าสุดที่เคยส่งไปปลายทางเดียวกัน — เลือกขาที่ "วันลงสินค้า" ล่าสุด
   // (ถ้าไม่มีวันลงใช้วันขึ้น/วันเปิดรอบแทน) ไม่นับขาเปล่า (return) และขาที่ไม่มีข้อมูลสินค้า
@@ -438,9 +449,10 @@ function LegModal({
                   }}
                 >
                   <span>
-                    💡 เส้นทางนี้มีค่าบรรทุกมาตรฐานตั้งไว้: <strong>{db.fmt2(suggestedRoute.standardPrice)} {priceModeShortLabel(suggestedRoute.standardPriceMode as LegFormState['priceMode'])}</strong>
+                    💡 {autoFromStandard ? '↺ ใช้ค่าบรรทุกมาตรฐานของเส้นทาง' : 'เส้นทางนี้มีค่าบรรทุกมาตรฐานตั้งไว้'}: <strong>{db.fmt2(suggestedRoute.standardPrice)} {priceModeShortLabel(suggestedRoute.standardPriceMode as LegFormState['priceMode'])}</strong>
+                    {autoFromStandard && ' — แก้ไขได้'}
                   </span>
-                  <button type="button" className="btn ghost sm" onClick={applySuggestedPrice}>ใช้ราคานี้</button>
+                  {!autoFromStandard && <button type="button" className="btn ghost sm" onClick={applySuggestedPrice}>ใช้ราคานี้</button>}
                 </div>
               )}
               <Field label="รูปแบบราคา *">
@@ -495,9 +507,9 @@ function LegModal({
                   />
                   {lastPrice && (
                     <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
-                      {priceIsAuto ? '↺ ดึงราคาล่าสุด' : 'ราคาล่าสุด'}: <strong>{db.fmt2(lastPrice.price)} {priceModeShortLabel(lastPrice.priceMode)}</strong>
+                      {autoFromLast ? '↺ ดึงราคาล่าสุด' : 'ราคาล่าสุด'}: <strong>{db.fmt2(lastPrice.price)} {priceModeShortLabel(lastPrice.priceMode)}</strong>
                       {lastPrice.date && <> ({lastPrice.date}{lastPrice.code ? ` · รอบ ${lastPrice.code}` : ''})</>}
-                      {priceIsAuto
+                      {autoFromLast
                         ? ' — แก้ไขได้'
                         : (
                           <>
