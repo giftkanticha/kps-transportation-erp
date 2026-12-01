@@ -137,7 +137,8 @@ function convertWeightForMode(weight: string, from: LegFormState['priceMode'], t
   return weight
 }
 
-interface LastPrice { priceMode: LegFormState['priceMode']; price: number; date: string }
+interface LastPrice { priceMode: LegFormState['priceMode']; price: number; date: string; code?: string }
+interface LastCargo { cargoType: string; cargo: string; date: string }
 
 function LegModal({
   initial,
@@ -187,18 +188,28 @@ function LegModal({
       for (const l of disp.legs ?? []) {
         if (l.id && l.id === editingLegId) continue
         if (l.legType === 'return' || !(Number(l.price) > 0)) continue
+        // ขาที่ผ่านการ "ย้ายปลายทาง" (ตีกลับ/ส่งต่อ) และขาไม่วางบิล ไม่ใช่ราคาปกติของเส้นทาง — ไม่นำมาอ้างอิง
+        if (l.noBill || (l.notes ?? '').includes('ตีกลับ')) continue
         if (normKey(l.origin) !== o || normKey(l.destination) !== d) continue
         const date = (l.loadDate || dispDate || '').slice(0, 10)
         const order = l.sortOrder ?? 0
         if (!best || date > best.date || (date === best.date && order > best.order)) {
-          best = { priceMode: (l.priceMode || 'per_ton') as LegFormState['priceMode'], price: Number(l.price), date, order }
+          best = { priceMode: (l.priceMode || 'per_ton') as LegFormState['priceMode'], price: Number(l.price), date, order, code: disp.code }
         }
       }
     }
-    return best ? { priceMode: best.priceMode, price: best.price, date: best.date } : null
+    return best ? { priceMode: best.priceMode, price: best.price, date: best.date, code: best.code } : null
   }, [isReturn, allDispatches, editingLegId, f.origin, f.destination])
 
-  // เติมราคาล่าสุดให้อัตโนมัติเมื่อช่องราคายังว่าง (หรือยังเป็นค่าที่ระบบเติมให้เอง) —
+  // ราคาที่ใช้เติมให้อัตโนมัติ: ค่าบรรทุกมาตรฐานของเส้นทาง (ถ้าตั้งไว้) มาก่อน
+  // ถ้าเส้นทางไม่มีราคามาตรฐาน จึงใช้ราคาล่าสุดที่เคยบันทึกไว้
+  const standardSource = useMemo<LastPrice | null>(() => {
+    if (!suggestedRoute?.standardPriceMode || suggestedRoute.standardPrice == null) return null
+    return { priceMode: suggestedRoute.standardPriceMode as LegFormState['priceMode'], price: Number(suggestedRoute.standardPrice), date: '' }
+  }, [suggestedRoute])
+  const autoSource = standardSource ?? lastPrice
+
+  // เติมให้อัตโนมัติเมื่อช่องราคายังว่าง (หรือยังเป็นค่าที่ระบบเติมให้เอง) —
   // ถ้าผู้ใช้พิมพ์ราคาเองแล้วจะไม่ทับ และแก้ไขราคาที่เติมให้ได้ตามปกติ
   const [autoPrice, setAutoPrice] = useState<string | null>(null)
   const applyLastPrice = (lp: LastPrice) => {
@@ -207,12 +218,59 @@ function LegModal({
     setAutoPrice(v)
   }
   useEffect(() => {
-    if (!lastPrice) return
     if (f.price !== '' && f.price !== autoPrice) return
-    applyLastPrice(lastPrice)
+    if (autoSource) applyLastPrice(autoSource)
+    // เปลี่ยนเส้นทางไปที่ไม่มีทั้งราคามาตรฐานและประวัติราคา → ล้างราคาที่ระบบเติมจากเส้นทางก่อนหน้า
+    // (กันราคาของเส้นทางเดิมค้างมาใช้กับเส้นทางใหม่โดยไม่รู้ตัว)
+    else if (autoPrice != null) { setF(s => ({ ...s, price: '' })); setAutoPrice(null) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastPrice])
-  const priceIsAuto = lastPrice != null && autoPrice != null && f.price === autoPrice
+  }, [autoSource?.price, autoSource?.priceMode, standardSource != null])
+  const priceIsAuto = autoSource != null && autoPrice != null && f.price === autoPrice
+  // ราคาที่ช่องตอนนี้ถูกเติมมาจากราคามาตรฐานของเส้นทาง / จากราคาล่าสุด
+  const autoFromStandard = priceIsAuto && standardSource != null
+  const autoFromLast = priceIsAuto && standardSource == null
+
+  // สินค้าล่าสุดที่เคยส่งไปปลายทางเดียวกัน — เลือกขาที่ "วันลงสินค้า" ล่าสุด
+  // (ถ้าไม่มีวันลงใช้วันขึ้น/วันเปิดรอบแทน) ไม่นับขาเปล่า (return) และขาที่ไม่มีข้อมูลสินค้า
+  const lastCargo = useMemo<LastCargo | null>(() => {
+    if (isReturn) return null
+    const d = normKey(f.destination)
+    if (!d) return null
+    let best: (LastCargo & { order: number }) | null = null
+    for (const disp of allDispatches) {
+      const dispDate = (disp.depart || disp.date || '').slice(0, 10)
+      for (const l of disp.legs ?? []) {
+        if (l.id && l.id === editingLegId) continue
+        if (l.legType === 'return') continue
+        const cargoType = (l.cargoType ?? '').trim(), cargo = (l.cargo ?? '').trim()
+        if (!cargoType && !cargo) continue
+        if (normKey(l.destination) !== d) continue
+        const date = (l.unloadDate || l.loadDate || dispDate || '').slice(0, 10)
+        const order = l.sortOrder ?? 0
+        if (!best || date > best.date || (date === best.date && order > best.order)) {
+          best = { cargoType, cargo, date, order }
+        }
+      }
+    }
+    return best ? { cargoType: best.cargoType, cargo: best.cargo, date: best.date } : null
+  }, [isReturn, allDispatches, editingLegId, f.destination])
+
+  // เติมสินค้าล่าสุดให้อัตโนมัติเมื่อช่องสินค้ายังว่างทั้งคู่ (หรือยังเป็นค่าที่ระบบเติมให้เอง) —
+  // ไม่ทับสินค้าที่ผู้ใช้เลือก/พิมพ์เอง และแก้ไขได้ตามปกติ; เปลี่ยนปลายทางที่ไม่มีประวัติจะล้างค่าที่ระบบเติมไว้
+  const [autoCargo, setAutoCargo] = useState<{ cargoType: string; cargo: string } | null>(null)
+  const applyLastCargo = (lc: LastCargo) => {
+    setF(s => ({ ...s, cargoType: lc.cargoType, cargo: lc.cargo }))
+    setAutoCargo({ cargoType: lc.cargoType, cargo: lc.cargo })
+  }
+  useEffect(() => {
+    const untouched = (f.cargoType === '' && f.cargo === '') ||
+      (autoCargo != null && f.cargoType === autoCargo.cargoType && f.cargo === autoCargo.cargo)
+    if (!untouched) return
+    if (lastCargo) applyLastCargo(lastCargo)
+    else if (autoCargo) { setF(s => ({ ...s, cargoType: '', cargo: '' })); setAutoCargo(null) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastCargo])
+  const cargoIsAuto = lastCargo != null && autoCargo != null && f.cargoType === autoCargo.cargoType && f.cargo === autoCargo.cargo
 
   const applySuggestedPrice = () => {
     if (!suggestedRoute?.standardPriceMode || suggestedRoute.standardPrice == null) return
@@ -341,7 +399,24 @@ function LegModal({
             </Field>
             <Field label="วันที่ลงสินค้า (ปลายทาง)">
               <input type="date" value={f.unloadDate} onChange={e => set('unloadDate', e.target.value)} />
-              <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>ถ้ายังไม่ส่ง เว้นไว้ก่อน แล้วเติมตอนปิดงานได้</div>
+              <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
+                ถ้ายังไม่ส่ง เว้นไว้ก่อน แล้วเติมตอนปิดงานได้
+                {' '}
+                {/* ค่าเริ่มต้นยังเป็นวันถัดไปจากวันขึ้นสินค้า — กดปุ่มนี้เมื่อลงสินค้าภายในวันเดียวกัน */}
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  disabled={!f.loadDate || f.unloadDate === f.loadDate}
+                  onClick={() => set('unloadDate', f.loadDate)}
+                  title="ตั้งวันที่ลงสินค้าเป็นวันเดียวกับวันที่ขึ้นสินค้า"
+                >ลงสินค้าภายในวัน</button>
+                {f.loadDate && f.unloadDate === f.loadDate && (
+                  <>
+                    {' '}
+                    <a style={{ cursor: 'pointer', color: 'var(--primary)' }} onClick={() => set('unloadDate', addDays(f.loadDate, 1))}>กลับเป็นวันถัดไป</a>
+                  </>
+                )}
+              </div>
             </Field>
           </div>
           {!isReturn && (
@@ -354,6 +429,16 @@ function LegModal({
                   <input value={f.cargo} onChange={e => set('cargo', e.target.value)} placeholder="Optional" />
                 </Field>
               </div>
+              {lastCargo && (
+                <div className="muted" style={{ fontSize: 11, marginTop: -6 }}>
+                  {cargoIsAuto ? '↺ ดึงสินค้าล่าสุดของปลายทางนี้' : 'สินค้าล่าสุดของปลายทางนี้'}:{' '}
+                  <strong>{[lastCargo.cargoType, lastCargo.cargo].filter(Boolean).join(' — ')}</strong>
+                  {lastCargo.date && <> ({lastCargo.date})</>}
+                  {cargoIsAuto
+                    ? ' — แก้ไขได้'
+                    : <> <a style={{ cursor: 'pointer', color: 'var(--primary)' }} onClick={() => applyLastCargo(lastCargo)}>ใช้ค่านี้</a></>}
+                </div>
+              )}
 
               {suggestedRoute && (
                 <div
@@ -364,9 +449,10 @@ function LegModal({
                   }}
                 >
                   <span>
-                    💡 เส้นทางนี้มีค่าบรรทุกมาตรฐานตั้งไว้: <strong>{db.fmt2(suggestedRoute.standardPrice)} {priceModeShortLabel(suggestedRoute.standardPriceMode as LegFormState['priceMode'])}</strong>
+                    💡 {autoFromStandard ? '↺ ใช้ค่าบรรทุกมาตรฐานของเส้นทาง' : 'เส้นทางนี้มีค่าบรรทุกมาตรฐานตั้งไว้'}: <strong>{db.fmt2(suggestedRoute.standardPrice)} {priceModeShortLabel(suggestedRoute.standardPriceMode as LegFormState['priceMode'])}</strong>
+                    {autoFromStandard && ' — แก้ไขได้'}
                   </span>
-                  <button type="button" className="btn ghost sm" onClick={applySuggestedPrice}>ใช้ราคานี้</button>
+                  {!autoFromStandard && <button type="button" className="btn ghost sm" onClick={applySuggestedPrice}>ใช้ราคานี้</button>}
                 </div>
               )}
               <Field label="รูปแบบราคา *">
@@ -421,9 +507,9 @@ function LegModal({
                   />
                   {lastPrice && (
                     <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
-                      {priceIsAuto ? '↺ ดึงราคาล่าสุด' : 'ราคาล่าสุด'}: <strong>{db.fmt2(lastPrice.price)} {priceModeShortLabel(lastPrice.priceMode)}</strong>
-                      {lastPrice.date && <> ({lastPrice.date})</>}
-                      {priceIsAuto
+                      {autoFromLast ? '↺ ดึงราคาล่าสุด' : 'ราคาล่าสุด'}: <strong>{db.fmt2(lastPrice.price)} {priceModeShortLabel(lastPrice.priceMode)}</strong>
+                      {lastPrice.date && <> ({lastPrice.date}{lastPrice.code ? ` · รอบ ${lastPrice.code}` : ''})</>}
+                      {autoFromLast
                         ? ' — แก้ไขได้'
                         : (
                           <>
