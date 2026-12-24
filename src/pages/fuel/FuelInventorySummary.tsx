@@ -25,12 +25,8 @@ const isFactoryStation = (station: string) => station === 'ถังโรงง
 
 // กลุ่มผู้ใช้น้ำมัน — แบ่งเหมือนหน้ารายงานน้ำมัน (รถที่ไม่ระบุกลุ่ม = ขนส่ง)
 type OutGroup = 'TRANSPORT' | 'FACTORY'
-type ReportView = 'ALL' | 'SPLIT' | OutGroup
+type ReportView = 'ALL' | 'SPLIT'
 
-const GROUP_LABEL: Record<OutGroup, string> = {
-  TRANSPORT: 'ขนส่ง',
-  FACTORY: 'โรงงานและอุปกรณ์',
-}
 const groupOf = (v: Vehicle | undefined): OutGroup =>
   v?.groupKind === 'INTERNAL' || v?.groupKind === 'EQUIPMENT' ? 'FACTORY' : 'TRANSPORT'
 
@@ -66,18 +62,10 @@ export function FuelInventorySummary() {
       const dayFuelings = factoryFuelings.filter(f => f.date === iso)
       const dayOut = dayFuelings.reduce((sum, f) => sum + f.liters, 0)
       const outBy: Record<OutGroup, number> = { TRANSPORT: 0, FACTORY: 0 }
-      // ลิตรต่อคันในวันนั้น แยกตามกลุ่ม
-      const byVehicle: Record<OutGroup, Map<string, number>> = { TRANSPORT: new Map(), FACTORY: new Map() }
-      for (const f of dayFuelings) {
-        const v = vehicleById.get(f.vehicleId)
-        const g = groupOf(v)
-        const plate = v?.plate ?? 'ไม่พบทะเบียน'
-        outBy[g] += f.liters
-        byVehicle[g].set(plate, (byVehicle[g].get(plate) ?? 0) + f.liters)
-      }
+      for (const f of dayFuelings) outBy[groupOf(vehicleById.get(f.vehicleId))] += f.liters
       const brought = balance
       balance = brought + dayIn + dayAdj - dayOut
-      rows.push({ day: d, date: `${String(d).padStart(2, '0')}/${String(month).padStart(2, '0')}/${year + 543}`, brought, in: dayIn, adj: dayAdj, out: dayOut, outBy, byVehicle, balance })
+      rows.push({ day: d, date: `${String(d).padStart(2, '0')}/${String(month).padStart(2, '0')}/${year + 543}`, brought, in: dayIn, adj: dayAdj, out: dayOut, outBy, balance })
     }
     return rows
   }, [allStocks, factoryFuelings, vehicleById, year, month, days, monthStartISO])
@@ -94,13 +82,10 @@ export function FuelInventorySummary() {
     closing: dailyRows[dailyRows.length - 1]?.balance ?? 0,
   }), [dailyRows])
 
-  const group: OutGroup | null = view === 'TRANSPORT' || view === 'FACTORY' ? view : null
   const split = view === 'SPLIT'
-  const reportTitle = group
-    ? `รายงานน้ำมันออกจากคลังโรงงาน — ${GROUP_LABEL[group]}`
-    : split
-      ? 'รายงานสรุปคลังน้ำมันโรงงาน (แยกขนส่ง / โรงงานและอุปกรณ์)'
-      : 'รายงานสรุปคลังน้ำมันโรงงาน'
+  const reportTitle = split
+    ? 'รายงานสรุปคลังน้ำมันโรงงาน (แยกขนส่ง / โรงงานและอุปกรณ์)'
+    : 'รายงานสรุปคลังน้ำมันโรงงาน'
   const outCell = (liters: number, key?: string) => (
     <td key={key} className="num right mono" style={{ color: liters > 0 ? '#A32D2D' : 'var(--text-muted)' }}>
       {liters > 0 ? `−${db.fmt(liters)}` : '—'}
@@ -140,8 +125,6 @@ export function FuelInventorySummary() {
               options={[
                 { value: 'ALL', label: 'รวมทั้งหมด' },
                 { value: 'SPLIT', label: 'รวม แยกคอลัมน์' },
-                { value: 'TRANSPORT', label: '🚛 ขนส่ง' },
-                { value: 'FACTORY', label: '🏭 โรงงานและอุปกรณ์' },
               ]}
             />
           </Field>
@@ -192,36 +175,11 @@ export function FuelInventorySummary() {
       {/* Daily table */}
       <div className="card" style={{ marginBottom: 18 }}>
         <div className="head">
-          <h3>{group ? `น้ำมันออก — ${GROUP_LABEL[group]}` : 'สรุปน้ำมันคลังโรงงานรายวัน'} — {THAI_MONTHS_FULL[month - 1]} {year + 543}</h3>
+          <h3>สรุปน้ำมันคลังโรงงานรายวัน — {THAI_MONTHS_FULL[month - 1]} {year + 543}</h3>
         </div>
         <div className="tbl-wrap" style={{ border: 'none', borderRadius: 0 }}>
-          {view !== 'ALL' && vehiclesLoading ? (
+          {split && vehiclesLoading ? (
             <div className="empty" style={{ padding: 40 }}>กำลังโหลดข้อมูลรถ…</div>
-          ) : group ? (
-          <table className="tbl">
-            <thead>
-              <tr>
-                <th style={{ width: 110 }}>วันที่</th>
-                <th>ทะเบียน / อุปกรณ์ (ลิตร)</th>
-                <th className="right" style={{ width: 150 }}>น้ำมันออก (ลิตร)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {dailyRows.map(r => (
-                <tr key={r.day}>
-                  <td className="mono" style={{ fontWeight: 500 }}>{r.date}</td>
-                  <td style={{ whiteSpace: 'normal' }}>
-                    {[...r.byVehicle[group]].map(([plate, l]) => `${plate} (${db.fmt(l)})`).join(', ') || '—'}
-                  </td>
-                  {outCell(r.outBy[group])}
-                </tr>
-              ))}
-              <tr style={{ background: 'var(--primary-50)', fontWeight: 700 }}>
-                <td colSpan={2}>รวมทั้งเดือน — {GROUP_LABEL[group]}</td>
-                {outCell(monthTotals.outBy[group])}
-              </tr>
-            </tbody>
-          </table>
           ) : (
           <table className="tbl">
             <thead>
