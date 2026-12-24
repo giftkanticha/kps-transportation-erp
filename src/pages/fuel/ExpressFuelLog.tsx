@@ -1,10 +1,11 @@
-import React, { useState, useMemo, useEffect } from 'react'
+import React, { useState, useMemo, useEffect, useRef } from 'react'
 import { uid } from '../../lib/db'
 import { deleteOne, updateOne } from '../../lib/crud'
 import { useList, useInsert, useUpdate, useDelete } from '../../hooks/useTable'
 import { useDispatches } from '../../hooks/useDispatches'
 import { Icon } from '../../components/ui/Icon'
 import { QuickOpenTripModal } from './QuickOpenTripModal'
+import { focusField } from '../../lib/enterToNext'
 import type { CSSProperties } from 'react'
 import type { Vehicle, Dispatch as DispatchJob, FuelRecord, FuelStock, FuelTransaction, FuelDailyPrice } from '../../types'
 import { priceForDate } from './FuelDailyPricesPage'
@@ -38,6 +39,9 @@ interface GridRow {
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/** คอลัมน์สุดท้ายที่กรอกได้ในตาราง (cell-{แถว}-{คอลัมน์}) = แหล่งน้ำมัน */
+const LAST_COL = 5
 
 const todayStr = () => new Date().toISOString().slice(0, 10)
 
@@ -337,7 +341,21 @@ export function ExpressFuelLog({ setActive }: { setActive?: (page: string) => vo
     }))
   }
 
+  // แถวที่กำลังบันทึกอยู่ — กัน Enter รัว ๆ บันทึกซ้ำ
+  const savingKeys = useRef(new Set<string>())
+
   const commitAndAdvance = async (i: number) => {
+    const key = rows[i].key
+    if (savingKeys.current.has(key)) return
+    savingKeys.current.add(key)
+    try {
+      await commitRow(i)
+    } finally {
+      savingKeys.current.delete(key)
+    }
+  }
+
+  const commitRow = async (i: number) => {
     const row = rows[i]
     if (row.committed) {
       document.getElementById(`cell-${i + 1}-0`)?.focus()
@@ -401,10 +419,21 @@ export function ExpressFuelLog({ setActive }: { setActive?: (page: string) => vo
     }, 40)
   }
 
-  const onKeyDown = (i: number, isLastCol: boolean) => (e: React.KeyboardEvent) => {
+  const focusCell = (i: number, col: number) =>
+    focusField(document.getElementById(`cell-${i}-${col}`))
+
+  // Enter = ไปช่องถัดไป; ช่องสุดท้าย = บันทึกแถวแล้วขึ้นบรรทัดใหม่
+  const onKeyDown = (i: number, col: number) => (e: React.KeyboardEvent) => {
+    const isLastCol = col === LAST_COL
     if (e.key === 'Enter') {
+      if (e.nativeEvent.isComposing) return
       e.preventDefault()
-      commitAndAdvance(i)
+      if (e.repeat) return
+      if (!isLastCol) focusCell(i, col + 1)
+      // ข้อมูลจำเป็นยังไม่ครบ — พากลับไปช่องที่ขาด
+      else if (!rows[i].vehicleId) focusCell(i, 1)
+      else if (!rows[i].liters) focusCell(i, 2)
+      else commitAndAdvance(i)
     } else if (e.key === 'Tab' && isLastCol) {
       e.preventDefault()
       commitAndAdvance(i)
@@ -542,7 +571,7 @@ export function ExpressFuelLog({ setActive }: { setActive?: (page: string) => vo
         <div>
           <h1 className="page-title">⚡ คีย์ด่วนน้ำมัน (Express Fuel Log)</h1>
           <div className="page-sub">
-            กด <kbd style={{ background: '#F1F5F9', border: '1px solid #CBD5E1', borderRadius: 4, padding: '1px 6px', fontSize: 11 }}>Enter</kbd> เพื่อบันทึกแถวและขึ้นบรรทัดใหม่ · รองรับ Keyboard-only · กรอก <strong>เลขไมล์</strong> ไว้ได้ ระบบจะแนะนำเป็นไมล์ปิดรอบให้ตอนปิดงาน
+            กด <kbd style={{ background: '#F1F5F9', border: '1px solid #CBD5E1', borderRadius: 4, padding: '1px 6px', fontSize: 11 }}>Enter</kbd> ไปช่องถัดไป · ช่องสุดท้ายบันทึกและขึ้นบรรทัดใหม่ · รองรับ Keyboard-only · กรอก <strong>เลขไมล์</strong> ไว้ได้ ระบบจะแนะนำเป็นไมล์ปิดรอบให้ตอนปิดงาน
           </div>
         </div>
         <div className="actions">
@@ -664,7 +693,7 @@ export function ExpressFuelLog({ setActive }: { setActive?: (page: string) => vo
         <div style={{ padding: '12px 18px', borderBottom: '1px solid #E2E8F0', display: 'flex', alignItems: 'center', gap: 10, background: '#F8FAFC' }}>
           <span style={{ fontWeight: 600, fontSize: 14 }}>ตารางคีย์น้ำมัน</span>
           <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-            กด <kbd style={{ background: '#fff', border: '1px solid #CBD5E1', borderRadius: 4, padding: '1px 5px', fontSize: 10 }}>Enter</kbd> ที่ช่องสุดท้ายของแถวเพื่อบันทึก
+            กด <kbd style={{ background: '#fff', border: '1px solid #CBD5E1', borderRadius: 4, padding: '1px 5px', fontSize: 10 }}>Enter</kbd> เพื่อไปช่องถัดไป — ที่ช่องสุดท้ายจะบันทึกและขึ้นแถวใหม่
           </span>
           <div style={{ flex: 1 }} />
           {/* สลับแหล่งน้ำมันทั้งตารางทีเดียว — คีย์เร็วเมื่อทั้งชุดมาจากแหล่งเดียวกัน */}
@@ -760,7 +789,7 @@ export function ExpressFuelLog({ setActive }: { setActive?: (page: string) => vo
                               patchRow(i, { date: d })
                             }
                           }}
-                          onKeyDown={onKeyDown(i, false)}
+                          onKeyDown={onKeyDown(i, 0)}
                           style={{ ...cellInput, border: '1px solid var(--line)', background: locked ? 'transparent' : '#fff', opacity: locked ? 0.55 : 1 }}
                         />
                       )}
@@ -790,7 +819,7 @@ export function ExpressFuelLog({ setActive }: { setActive?: (page: string) => vo
                           value={row.plateTerm}
                           disabled={locked || row.reversed}
                           onChange={e => handlePlateChange(i, e.target.value)}
-                          onKeyDown={onKeyDown(i, false)}
+                          onKeyDown={onKeyDown(i, 1)}
                           placeholder="ทะเบียนรถ..."
                           style={{
                             ...cellInput,
@@ -822,7 +851,7 @@ export function ExpressFuelLog({ setActive }: { setActive?: (page: string) => vo
                           value={row.liters}
                           disabled={locked || row.reversed}
                           onChange={e => patchRow(i, { liters: e.target.value })}
-                          onKeyDown={onKeyDown(i, false)}
+                          onKeyDown={onKeyDown(i, 2)}
                           placeholder="0.00"
                           style={{ ...cellInput, textAlign: 'right', border: '1px solid var(--line)', background: locked ? 'transparent' : '#fff', opacity: locked ? 0.55 : 1 }}
                         />
@@ -850,7 +879,7 @@ export function ExpressFuelLog({ setActive }: { setActive?: (page: string) => vo
                           value={row.pricePerL}
                           disabled={locked || row.reversed}
                           onChange={e => patchRow(i, { pricePerL: e.target.value })}
-                          onKeyDown={onKeyDown(i, false)}
+                          onKeyDown={onKeyDown(i, 3)}
                           style={{ ...cellInput, textAlign: 'right', border: '1px solid var(--line)', background: locked ? 'transparent' : '#fff', opacity: locked ? 0.55 : 1 }}
                         />
                       )}
@@ -878,7 +907,7 @@ export function ExpressFuelLog({ setActive }: { setActive?: (page: string) => vo
                             value={row.odometer}
                             disabled={locked || row.reversed}
                             onChange={e => patchRow(i, { odometer: e.target.value })}
-                            onKeyDown={onKeyDown(i, false)}
+                            onKeyDown={onKeyDown(i, 4)}
                             placeholder="— (ถ้ามี)"
                             style={{ ...cellInput, textAlign: 'right', border: '1px solid var(--line)', background: locked ? 'transparent' : '#fff', opacity: locked ? 0.55 : 1 }}
                           />
@@ -916,7 +945,7 @@ export function ExpressFuelLog({ setActive }: { setActive?: (page: string) => vo
                               patchRow(i, { source: s, pricePerL: '' })
                             }
                           }}
-                          onKeyDown={onKeyDown(i, true)}
+                          onKeyDown={onKeyDown(i, 5)}
                           style={{ ...cellInput, cursor: (locked || row.reversed) ? 'default' : 'pointer', border: '1px solid var(--line)', background: locked ? 'transparent' : '#fff', opacity: locked ? 0.55 : 1 }}
                         >
                           <option value="FACTORY_TANK">🏭 ถังโรงงาน</option>
@@ -941,6 +970,7 @@ export function ExpressFuelLog({ setActive }: { setActive?: (page: string) => vo
                       {isEditing ? (
                         <div style={{ display: 'flex', gap: 5, justifyContent: 'center' }}>
                           <button
+                            data-enter-final
                             onClick={() => saveEdit(row, i)}
                             style={{
                               background: '#0066CC', color: '#fff', border: 'none',

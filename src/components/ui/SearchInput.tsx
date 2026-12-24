@@ -25,6 +25,7 @@ export function SearchInput({ value, onChange, placeholder = 'ค้นหา...
         style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-faint)', pointerEvents: 'none' }}
       />
       <input
+        data-enter-skip
         value={value}
         onChange={e => onChange(e.target.value)}
         placeholder={placeholder}
