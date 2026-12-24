@@ -319,6 +319,14 @@ export function ExpressFuelLog({ setActive }: { setActive?: (page: string) => vo
   const balance = useMemo(() => getFactoryBalance(fuelStock, fuelRecords), [fuelStock, fuelRecords])
   const floatingCount = allFuelTxs.filter(t => t.status === 'FLOATING').length
 
+  // แถวใหม่ใช้วันที่เดียวกับแถวก่อนหน้า (คีย์ย้อนหลังต่อเนื่อง) พร้อมราคาคลังของวันนั้น
+  const withDate = (row: GridRow, date: string): GridRow => {
+    const auto = row.source === 'FACTORY_TANK' ? priceForDate(dailyPrices, 'FACTORY_TANK', date) : null
+    return auto != null ? { ...row, date, pricePerL: String(auto) } : { ...row, date }
+  }
+  const nextRow = (prev: GridRow[]): GridRow =>
+    withDate(makeRow(globalSource), prev[prev.length - 1]?.date || todayStr())
+
   const patchRow = (i: number, patch: Partial<GridRow>) =>
     setRows(prev => prev.map((r, idx) => idx === i ? { ...r, ...patch } : r))
 
@@ -410,7 +418,14 @@ export function ExpressFuelLog({ setActive }: { setActive?: (page: string) => vo
 
     setRows(prev => {
       const next = prev.map((r, idx) => idx === i ? updated : r)
-      return updated.committed && i === prev.length - 1 ? [...next, makeRow(globalSource)] : next
+      if (!updated.committed) return next
+      if (i === prev.length - 1) return [...next, nextRow(next)]
+      // แถวว่างที่เพิ่มรอไว้ — ถ้ายังไม่ได้แตะ (วันที่ยังเป็นวันนี้) ให้ตามวันที่ของแถวที่เพิ่งบันทึก
+      const n = next[i + 1]
+      if (!n.committed && !n.reversed && !n.plateTerm && !n.liters && n.date === todayStr()) {
+        next[i + 1] = withDate(n, updated.date)
+      }
+      return next
     })
 
     setTimeout(() => {
@@ -716,7 +731,7 @@ export function ExpressFuelLog({ setActive }: { setActive?: (page: string) => vo
             ))}
           </div>
           <button
-            onClick={() => setRows(prev => [...prev, makeRow(globalSource)])}
+            onClick={() => setRows(prev => [...prev, nextRow(prev)])}
             style={{ background: 'none', border: '1px solid #CBD5E1', borderRadius: 6, padding: '4px 12px', cursor: 'pointer', fontSize: 12, fontFamily: 'inherit', color: '#64748B' }}
           >
             + เพิ่มแถว
