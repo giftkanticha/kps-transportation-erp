@@ -1,8 +1,8 @@
 import { useState, useMemo } from 'react'
 import { db } from '../../lib/db'
 import { useList } from '../../hooks/useTable'
-import type { FuelRecord, FuelStock } from '../../types'
-import { Field, PrintButton, FontScaleControl } from '../../components/ui'
+import type { FuelRecord, FuelStock, Vehicle } from '../../types'
+import { Field, PrintButton, FontScaleControl, SegmentedFilter } from '../../components/ui'
 import { isStockAdjustment } from './fuelStockHelpers'
 
 const THAI_MONTHS_FULL = [
@@ -23,6 +23,13 @@ function isoDate(year: number, month1to12: number, day: number): string {
 // external pumps into the factory daily ledger.
 const isFactoryStation = (station: string) => station === 'ถังโรงงาน'
 
+// กลุ่มผู้ใช้น้ำมัน — แบ่งเหมือนหน้ารายงานน้ำมัน (รถที่ไม่ระบุกลุ่ม = ขนส่ง)
+type OutGroup = 'TRANSPORT' | 'FACTORY'
+type ReportView = 'ALL' | 'SPLIT'
+
+const groupOf = (v: Vehicle | undefined): OutGroup =>
+  v?.groupKind === 'INTERNAL' || v?.groupKind === 'EQUIPMENT' ? 'FACTORY' : 'TRANSPORT'
+
 export function FuelInventorySummary() {
   const today = new Date()
   const [month, setMonth] = useState(today.getMonth() + 1)
@@ -30,6 +37,9 @@ export function FuelInventorySummary() {
 
   const { data: allStocks = [] } = useList<FuelStock>('fuel_stock')
   const { data: allFuelings = [] } = useList<FuelRecord>('fuel_records')
+  const { data: vehicles = [], isLoading: vehiclesLoading } = useList<Vehicle>('vehicles')
+  const vehicleById = useMemo(() => new Map(vehicles.map(v => [v.id, v])), [vehicles])
+  const [view, setView] = useState<ReportView>('ALL')
   const factoryFuelings = useMemo(
     () => allFuelings.filter(f => isFactoryStation(f.station)),
     [allFuelings],
@@ -49,21 +59,38 @@ export function FuelInventorySummary() {
       // รับเข้าจริง กับ ปรับยอดตามนับจริง แยกคอลัมน์ — ปรับยอดติดลบได้
       const dayIn = dayStocks.filter(s => !isStockAdjustment(s)).reduce((sum, s) => sum + s.liters, 0)
       const dayAdj = dayStocks.filter(isStockAdjustment).reduce((sum, s) => sum + s.liters, 0)
-      const dayOut = factoryFuelings.filter(f => f.date === iso).reduce((sum, f) => sum + f.liters, 0)
+      const dayFuelings = factoryFuelings.filter(f => f.date === iso)
+      const dayOut = dayFuelings.reduce((sum, f) => sum + f.liters, 0)
+      const outBy: Record<OutGroup, number> = { TRANSPORT: 0, FACTORY: 0 }
+      for (const f of dayFuelings) outBy[groupOf(vehicleById.get(f.vehicleId))] += f.liters
       const brought = balance
       balance = brought + dayIn + dayAdj - dayOut
-      rows.push({ day: d, date: `${String(d).padStart(2, '0')}/${String(month).padStart(2, '0')}/${year + 543}`, brought, in: dayIn, adj: dayAdj, out: dayOut, balance })
+      rows.push({ day: d, date: `${String(d).padStart(2, '0')}/${String(month).padStart(2, '0')}/${year + 543}`, brought, in: dayIn, adj: dayAdj, out: dayOut, outBy, balance })
     }
     return rows
-  }, [allStocks, factoryFuelings, year, month, days, monthStartISO])
+  }, [allStocks, factoryFuelings, vehicleById, year, month, days, monthStartISO])
 
   const monthTotals = useMemo(() => ({
     totalIn: dailyRows.reduce((s, r) => s + r.in, 0),
     totalAdj: dailyRows.reduce((s, r) => s + r.adj, 0),
     totalOut: dailyRows.reduce((s, r) => s + r.out, 0),
+    outBy: {
+      TRANSPORT: dailyRows.reduce((s, r) => s + r.outBy.TRANSPORT, 0),
+      FACTORY: dailyRows.reduce((s, r) => s + r.outBy.FACTORY, 0),
+    } as Record<OutGroup, number>,
     opening: dailyRows[0]?.brought ?? 0,
     closing: dailyRows[dailyRows.length - 1]?.balance ?? 0,
   }), [dailyRows])
+
+  const split = view === 'SPLIT'
+  const reportTitle = split
+    ? 'รายงานสรุปคลังน้ำมันโรงงาน (แยกขนส่ง / โรงงานและอุปกรณ์)'
+    : 'รายงานสรุปคลังน้ำมันโรงงาน'
+  const outCell = (liters: number, key?: string) => (
+    <td key={key} className="num right mono" style={{ color: liters > 0 ? '#A32D2D' : 'var(--text-muted)' }}>
+      {liters > 0 ? `−${db.fmt(liters)}` : '—'}
+    </td>
+  )
 
   return (
     <div className="print-area">
@@ -91,6 +118,16 @@ export function FuelInventorySummary() {
               {Array.from({ length: 11 }, (_, i) => 2025 + i).map(y => <option key={y} value={y}>{y + 543}</option>)}
             </select>
           </Field>
+          <Field label="รูปแบบรายงาน (พิมพ์ตามที่เลือก)">
+            <SegmentedFilter<ReportView>
+              value={view}
+              onChange={setView}
+              options={[
+                { value: 'ALL', label: 'รวมทั้งหมด' },
+                { value: 'SPLIT', label: 'รวม แยกคอลัมน์' },
+              ]}
+            />
+          </Field>
         </div>
       </div>
 
@@ -113,6 +150,11 @@ export function FuelInventorySummary() {
           <div className="mono" style={{ fontSize: 22, fontWeight: 700, marginTop: 6, color: '#A32D2D' }}>
             −{db.fmt(monthTotals.totalOut)} <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>ลิตร</span>
           </div>
+          {!vehiclesLoading && (
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+              ขนส่ง {db.fmt(monthTotals.outBy.TRANSPORT)} · โรงงานและอุปกรณ์ {db.fmt(monthTotals.outBy.FACTORY)}
+            </div>
+          )}
         </div>
         <div className="card kpi">
           <div className="label">คงเหลือสิ้นเดือน</div>
@@ -125,7 +167,7 @@ export function FuelInventorySummary() {
       {/* Print header */}
       <div className="kps-print-header print-only">
         <p className="co">KPS Transportations</p>
-        <p className="ttl">รายงานสรุปคลังน้ำมันโรงงาน</p>
+        <p className="ttl">{reportTitle}</p>
         <p className="sub">{THAI_MONTHS_FULL[month - 1]} พ.ศ. {year + 543}</p>
         <p className="ts">พิมพ์เมื่อ {new Date().toLocaleString('th-TH')}</p>
       </div>
@@ -136,13 +178,23 @@ export function FuelInventorySummary() {
           <h3>สรุปน้ำมันคลังโรงงานรายวัน — {THAI_MONTHS_FULL[month - 1]} {year + 543}</h3>
         </div>
         <div className="tbl-wrap" style={{ border: 'none', borderRadius: 0 }}>
+          {split && vehiclesLoading ? (
+            <div className="empty" style={{ padding: 40 }}>กำลังโหลดข้อมูลรถ…</div>
+          ) : (
           <table className="tbl">
             <thead>
               <tr>
                 <th style={{ width: 110 }}>วันที่</th>
                 <th className="right">ยอดยกมา (ลิตร)</th>
                 <th className="right">น้ำมันเข้า (ลิตร)</th>
-                <th className="right">น้ำมันออก (ลิตร)</th>
+                {split ? (
+                  <>
+                    <th className="right">ออก ขนส่ง (ลิตร)</th>
+                    <th className="right">ออก โรงงานและอุปกรณ์ (ลิตร)</th>
+                  </>
+                ) : (
+                  <th className="right">น้ำมันออก (ลิตร)</th>
+                )}
                 <th className="right">ปรับยอดนับจริง (ลิตร)</th>
                 <th className="right">คงเหลือ (ลิตร)</th>
               </tr>
@@ -155,9 +207,9 @@ export function FuelInventorySummary() {
                   <td className="num right mono" style={{ color: r.in > 0 ? '#166534' : 'var(--text-muted)' }}>
                     {r.in > 0 ? `+${db.fmt(r.in)}` : '—'}
                   </td>
-                  <td className="num right mono" style={{ color: r.out > 0 ? '#A32D2D' : 'var(--text-muted)' }}>
-                    {r.out > 0 ? `−${db.fmt(r.out)}` : '—'}
-                  </td>
+                  {split
+                    ? [outCell(r.outBy.TRANSPORT, 't'), outCell(r.outBy.FACTORY, 'f')]
+                    : outCell(r.out)}
                   <td className="num right mono" style={{ color: r.adj < 0 ? '#A32D2D' : r.adj > 0 ? '#166534' : 'var(--text-muted)', fontWeight: r.adj !== 0 ? 600 : 400 }}>
                     {r.adj !== 0 ? `${r.adj > 0 ? '+' : '−'}${db.fmt(Math.abs(r.adj))}` : '—'}
                   </td>
@@ -170,7 +222,9 @@ export function FuelInventorySummary() {
                 <td>รวมทั้งเดือน</td>
                 <td className="num right mono">—</td>
                 <td className="num right mono" style={{ color: '#166534' }}>+{db.fmt(monthTotals.totalIn)}</td>
-                <td className="num right mono" style={{ color: '#A32D2D' }}>−{db.fmt(monthTotals.totalOut)}</td>
+                {split
+                  ? [outCell(monthTotals.outBy.TRANSPORT, 't'), outCell(monthTotals.outBy.FACTORY, 'f')]
+                  : outCell(monthTotals.totalOut)}
                 <td className="num right mono" style={{ color: monthTotals.totalAdj < 0 ? '#A32D2D' : '#166534' }}>
                   {monthTotals.totalAdj !== 0 ? `${monthTotals.totalAdj > 0 ? '+' : '−'}${db.fmt(Math.abs(monthTotals.totalAdj))}` : '—'}
                 </td>
@@ -178,6 +232,7 @@ export function FuelInventorySummary() {
               </tr>
             </tbody>
           </table>
+          )}
         </div>
       </div>
 
