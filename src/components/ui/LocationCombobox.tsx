@@ -104,8 +104,10 @@ export function LocationCombobox({ value, onChange, placeholder, categoryFilter,
               return
             }
             // Enter: เลือกตัวเลือกที่ไฮไลต์ (หรือตัวแรกที่ตรงกับที่พิมพ์) แล้วปล่อยให้ฟอร์มย้ายไปช่องถัดไป
-            if (e.key === 'Enter' && open && options.length > 0 && (activeIdx >= 0 || (filtering && trimmed !== ''))) {
-              onChange(options[activeIdx >= 0 ? activeIdx : 0].name)
+            if (e.key === 'Enter') {
+              if (open && options.length > 0 && (activeIdx >= 0 || (filtering && trimmed !== ''))) {
+                onChange(options[activeIdx >= 0 ? activeIdx : 0].name)
+              }
               setOpen(false)
               setActiveIdx(-1)
             }

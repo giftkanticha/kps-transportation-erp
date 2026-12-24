@@ -54,7 +54,7 @@ export function Topbar({ user, crumb, onLogout, onOpenAlerts, onToggleMobileMenu
             color: 'var(--text-faint)',
           }}
         />
-        <input placeholder="ค้นหารถ คนขับ ลูกค้า งาน..." />
+        <input data-enter-skip placeholder="ค้นหารถ คนขับ ลูกค้า งาน..." />
       </div>
 
       <button className="icon-btn" title="ภาษา">

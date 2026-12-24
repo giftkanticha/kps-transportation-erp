@@ -4,6 +4,7 @@ import { canAccessRoute, firstAllowedPath } from './lib/permissions'
 import { LoginScreen } from './pages/auth/LoginScreen'
 import { ResetPasswordScreen } from './pages/auth/ResetPasswordScreen'
 import { Sidebar } from './components/layout/Sidebar'
+import { enterToNext } from './lib/enterToNext'
 import { Topbar } from './components/layout/Topbar'
 import { UserManagementPage } from './pages/admin/UserManagementPage'
 import { ResetDataPage } from './pages/admin/ResetDataPage'
@@ -300,7 +301,7 @@ export default function App() {
       {mobileOpen && (
         <div className="sidebar-backdrop" onClick={() => setMobileOpen(false)} />
       )}
-      <div className="main">
+      <div className="main" onKeyDown={enterToNext}>
         <Topbar
           user={legacyUser}
           crumb={crumbMap[active] ?? 'Dashboard'}

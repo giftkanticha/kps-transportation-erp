@@ -2452,6 +2452,7 @@ function TiresHistoryFull() {
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
+              data-enter-skip
               onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
               placeholder="กรอกเลขซีเรียลยาง เช่น TIR0001"
               style={{

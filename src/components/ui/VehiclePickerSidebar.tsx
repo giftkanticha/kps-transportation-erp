@@ -58,6 +58,7 @@ export function VehiclePickerSidebar({ vehicles, picked, onChange, title = 'เ�
             <Icon name="search" size={13} />
           </span>
           <input
+            data-enter-skip
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="ค้นหาทะเบียน..."

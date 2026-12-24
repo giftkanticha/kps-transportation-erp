@@ -260,7 +260,7 @@ function InterestCell({ vehicleId, plate, ym, value, onSaved }: {
         type="number"
         value={input}
         onChange={e => setInput(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEditing(false) }}
+        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); save() } if (e.key === 'Escape') setEditing(false) }}
         onBlur={save}
         style={{
           width: 90, textAlign: 'right', padding: '3px 8px',

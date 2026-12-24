@@ -6,6 +6,7 @@ import { useList, useInsert, useUpdate, useDelete } from '../../hooks/useTable'
 import { Icon, Field, Info, SearchInput, FontScaleControl } from '../../components/ui'
 import { usePrint } from '../../hooks/usePrint'
 import type { ExpenseHeader, ExpenseLine, Partner, Vehicle, StockItem, StockReceipt } from '../../types'
+import { fieldsIn, focusAfter, focusField } from '../../lib/enterToNext'
 
 interface ExpensesModuleProps {
   tab: string
@@ -197,6 +198,10 @@ const emptyLine = (): LineItem => ({
   note: '',
 })
 
+// แถวว่างที่เพิ่มมาแต่ไม่ได้กรอก (เช่นกด Enter ที่ช่องสุดท้าย) — ไม่ต้องบันทึก
+const isBlankLine = (l: LineItem) =>
+  !l.id && !l.item.trim() && !l.stockItemId && !l.unitPrice && !l.note.trim()
+
 // Line-items table (add/remove rows, stock picker, running total) — shared by
 // the single-vehicle form and by every vehicle block in the multi-vehicle form.
 function LineItemsEditor({
@@ -222,6 +227,29 @@ function LineItemsEditor({
     )
 
   const addLine = () => setLines([...lines, emptyLine()])
+
+  // Enter ที่ช่องสุดท้ายของแถวสุดท้าย → ขึ้นแถวใหม่; Enter ที่ช่องรายการของแถวใหม่
+  // ที่ยังว่าง → จบรายการ ข้ามไปช่อง/ปุ่มบันทึกถัดไป. ช่องอื่นใช้ enterToNext ตามปกติ
+  const onRowKeyDown = (i: number) => (e: React.KeyboardEvent<HTMLTableRowElement>) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.repeat || e.nativeEvent.isComposing || i !== lines.length - 1) return
+    const tr = e.currentTarget
+    const fields = fieldsIn(tr)
+    const last = fields[fields.length - 1]
+    const target = e.target as HTMLElement
+    const blank = isBlankLine(lines[i])
+    if (target === last && !blank) {
+      e.preventDefault()
+      const tbody = tr.parentElement
+      addLine()
+      setTimeout(() => {
+        const next = tbody?.children[i + 1]
+        if (next) focusField(fieldsIn(next)[0])
+      }, 0)
+    } else if (blank && i > 0 && target.closest('[data-line-item]')) {
+      e.preventDefault()
+      focusAfter(last)
+    }
+  }
   const removeLine = (i: number) => setLines(lines.filter((_, idx) => idx !== i))
 
   const totals = lines.map((l) => (l.qty || 0) * (l.unitPrice || 0))
@@ -274,7 +302,7 @@ function LineItemsEditor({
             {lines.map((l, i) => {
               const stk = l.stockItemId ? stocks.find((s) => s.id === l.stockItemId) : undefined
               return (
-                <tr key={i}>
+                <tr key={i} onKeyDown={onRowKeyDown(i)}>
                   <td className="num muted">{i + 1}</td>
                   {!hideInvoiceCol && (
                     <td style={{ padding: '8px 10px' }}>
@@ -285,7 +313,7 @@ function LineItemsEditor({
                       />
                     </td>
                   )}
-                  <td style={{ padding: '8px 10px', minWidth: 200 }}>
+                  <td data-line-item style={{ padding: '8px 10px', minWidth: 200 }}>
                     {isKPS ? (
                       <div>
                         <select
@@ -548,7 +576,8 @@ function ExpRecord() {
   const recent = useMemo(() => allHeaders.slice(0, 8), [allHeaders])
 
   const [hdr, setHdr] = useState<HeaderForm>(emptyHeader())
-  const [lines, setLines] = useState<LineItem[]>([emptyLine()])
+  const [draftLines, setLines] = useState<LineItem[]>([emptyLine()])
+  const lines = draftLines.filter((l) => !isBlankLine(l))
   const [editing, setEditing] = useState<ExpenseHeader | null>(null)
   const [docCode] = useState(() => genExpCode(allHeaders))
   const [saving, setSaving] = useState(false)
@@ -663,7 +692,7 @@ function ExpRecord() {
           <ExpenseFormBody
             hdr={hdr}
             setHdr={setHdr}
-            lines={lines}
+            lines={draftLines}
             setLines={setLines}
             vehicles={vehicles}
             partners={partners}
@@ -855,7 +884,9 @@ function MultiVehicleExpenseForm({
       alert('กรุณาเลือกรถให้ครบทุกคัน')
       return
     }
-    const usableBlocks = blocks.filter((b) => b.lines.some((l) => l.item || l.stockItemId))
+    const usableBlocks = blocks
+      .filter((b) => b.lines.some((l) => l.item || l.stockItemId))
+      .map((b) => ({ ...b, lines: b.lines.filter((l) => !isBlankLine(l)) }))
     if (usableBlocks.length === 0) {
       alert('กรุณาเพิ่มรายการอย่างน้อย 1 รายการ')
       return
@@ -1084,7 +1115,8 @@ function ExpenseEditModal({
   })
   // Existing lines load asynchronously via useList — initialise the editable
   // rows once the query has resolved (otherwise they'd capture an empty list).
-  const [lines, setLines] = useState<LineItem[]>([])
+  const [draftLines, setLines] = useState<LineItem[]>([])
+  const lines = draftLines.filter((l) => !isBlankLine(l))
   const [saving, setSaving] = useState(false)
   const linesInited = useRef(false)
   useEffect(() => {
@@ -1193,7 +1225,7 @@ function ExpenseEditModal({
           <ExpenseFormBody
             hdr={hdr}
             setHdr={setHdr}
-            lines={lines}
+            lines={draftLines}
             setLines={setLines}
             vehicles={vehicles}
             partners={partners}
@@ -1680,7 +1712,7 @@ function SellPriceCell({ item, onSaved }: { item: StockItem; onSaved: () => void
         value={val}
         onChange={(e) => setVal(e.target.value)}
         onBlur={save}
-        onKeyDown={(e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEditing(false) }}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); save() } if (e.key === 'Escape') setEditing(false) }}
         style={{ width: 90, textAlign: 'right', padding: '3px 8px', borderRadius: 6, border: '1px solid var(--primary)', fontSize: 12, fontFamily: 'var(--mono)' }}
         placeholder="0.00"
       />
@@ -1722,7 +1754,7 @@ function ReorderCell({ item, onSaved }: { item: StockItem; onSaved: () => void }
         value={val}
         onChange={(e) => setVal(e.target.value)}
         onBlur={save}
-        onKeyDown={(e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEditing(false) }}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); save() } if (e.key === 'Escape') setEditing(false) }}
         style={{ width: 80, textAlign: 'right', padding: '3px 8px', borderRadius: 6, border: '1px solid var(--primary)', fontSize: 12, fontFamily: 'var(--mono)' }}
         placeholder="0"
       />
